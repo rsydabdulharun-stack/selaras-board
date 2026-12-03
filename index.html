@@ -1,0 +1,2507 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SelarasBoard — Papan Tulis Pembelajaran Interaktif</title>
+
+  <!-- Google Fonts: Inter & Plus Jakarta Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            display: ['Plus Jakarta Sans', 'sans-serif'],
+          },
+          colors: {
+            tealbrand: {
+              50: '#f0fdfa',
+              100: '#ccfbf1',
+              200: '#99f6e4',
+              400: '#2dd4bf',
+              500: '#14b8a6',
+              600: '#0d9488',
+              700: '#0f766e',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- PDF.js untuk merender file PDF per halaman -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script>
+    if (window.pdfjsLib) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+  </script>
+
+  <!-- JSZip untuk membaca struktur slide PPTX secara langsung di browser -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+  <!-- jsPDF untuk ekspor hasil papan tulis menjadi dokumen PDF -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <!-- PeerJS untuk kolaborasi real-time lintas perangkat tanpa backend -->
+  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #ffffff;
+      user-select: none;
+    }
+    #board-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .glass-panel {
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 8px 24px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+    }
+    .tool-btn {
+      transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .tool-btn:hover:not(:disabled) {
+      background-color: #f1f5f9;
+      color: #0d9488;
+    }
+    .tool-btn.active {
+      background-color: #ccfbf1;
+      color: #0f766e;
+      box-shadow: inset 0 0 0 1.5px #14b8a6;
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: #f8fafc;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+    /* Animasi transisi saat Zen / Clean Mode */
+    .ui-chrome {
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    body.zen-mode .ui-chrome {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-8px);
+    }
+    body.zen-mode #bottom-controls.ui-chrome {
+      transform: translateY(8px);
+    }
+  </style>
+</head>
+<body class="text-slate-800 antialiased">
+
+  <!-- Kanvas Papan Tulis Tak Terbatas -->
+  <canvas id="board-canvas"></canvas>
+
+  <!-- Input Tersembunyi untuk Unggah File -->
+  <input type="file" id="file-doc-input" accept=".pdf,.ppt,.pptx" class="hidden" />
+  <input type="file" id="file-img-input" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="hidden" />
+
+  <!-- Editor Teks / Sticky Note Mengambang saat Edit -->
+  <div id="inline-editor-wrap" class="hidden fixed z-40">
+    <textarea id="inline-editor"
+      class="p-3 rounded-xl border-2 border-tealbrand-500 shadow-xl focus:outline-none resize-both font-sans leading-relaxed"
+      placeholder="Ketik teks di sini..."></textarea>
+    <div class="flex justify-end gap-1.5 mt-1.5">
+      <button id="inline-editor-done" class="px-3 py-1 bg-tealbrand-600 hover:bg-tealbrand-700 text-white text-xs font-semibold rounded-lg shadow">
+        Selesai (Ctrl+Enter)
+      </button>
+    </div>
+  </div>
+
+  <!-- BAR ATAS: Identitas Sesi, Materi, Kolaborasi, Riwayat, Bahasa -->
+  <header id="top-bar" class="ui-chrome fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <!-- Kiri: Logo & Nama Kelas Aktif -->
+    <div class="glass-panel rounded-2xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-tealbrand-500 to-tealbrand-700 flex items-center justify-center text-white shadow-sm">
+          <i data-lucide="presentation" class="w-4 h-4"></i>
+        </div>
+        <span class="font-display font-bold text-slate-800 tracking-tight text-sm hidden sm:inline">SelarasBoard</span>
+      </div>
+
+      <div class="h-5 w-px bg-slate-200"></div>
+
+      <!-- Nama Sesi / Kelas -->
+      <div class="flex items-center gap-1.5">
+        <input id="session-title-input" type="text" value="Kelas Interaktif #1"
+          class="text-sm font-medium text-slate-700 bg-transparent hover:bg-slate-100 focus:bg-white focus:ring-2 focus:ring-tealbrand-500 rounded-lg px-2 py-1 w-36 sm:w-48 transition outline-none" />
+        <span id="autosave-badge" class="text-[11px] font-medium text-tealbrand-600 bg-tealbrand-50 px-2 py-0.5 rounded-full flex items-center gap-1" title="Tersimpan Otomatis">
+          <i data-lucide="check-circle-2" class="w-3 h-3"></i>
+          <span data-i18n="saved">Tersimpan</span>
+        </span>
+      </div>
+    </div>
+
+    <!-- Tengah: Tombol Buka Materi (PDF / PPT) & Susun Rapi -->
+    <div class="glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 pointer-events-auto">
+      <button id="btn-import-doc" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-tealbrand-600 hover:bg-tealbrand-700 text-white text-xs font-semibold shadow-sm transition">
+        <i data-lucide="file-up" class="w-4 h-4"></i>
+        <span data-i18n="openMaterial">Buka PDF / PPT</span>
+      </button>
+
+      <button id="btn-ppt-guide" class="p-1.5 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-tealbrand-600 transition" title="Tips Membuka File PPT">
+        <i data-lucide="help-circle" class="w-4 h-4"></i>
+      </button>
+
+      <div class="h-5 w-px bg-slate-200 mx-0.5"></div>
+
+      <button id="btn-export-pdf" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-slate-700 hover:bg-slate-100 text-xs font-medium transition">
+        <i data-lucide="download" class="w-4 h-4 text-tealbrand-600"></i>
+        <span class="hidden md:inline" data-i18n="exportPdf">Ekspor PDF</span>
+      </button>
+    </div>
+
+    <!-- Kanan: Kolaborasi, Riwayat Kelas, Switch Bahasa -->
+    <div class="glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 pointer-events-auto">
+      <!-- Kolaborasi Real-Time -->
+      <button id="btn-collab" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-slate-700 hover:bg-slate-100 text-xs font-medium transition relative">
+        <span id="collab-dot" class="w-2 h-2 rounded-full bg-slate-300"></span>
+        <i data-lucide="users" class="w-4 h-4 text-tealbrand-600"></i>
+        <span class="hidden sm:inline" data-i18n="collab">Kolaborasi</span>
+      </button>
+
+      <!-- Riwayat Kelas -->
+      <button id="btn-history" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-slate-700 hover:bg-slate-100 text-xs font-medium transition">
+        <i data-lucide="history" class="w-4 h-4 text-slate-600"></i>
+        <span class="hidden sm:inline" data-i18n="history">Riwayat</span>
+      </button>
+
+      <!-- Simpan & Selesaikan Kelas -->
+      <button id="btn-finish-class" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium transition" title="Arsipkan sesi ini ke Riwayat & buat papan baru">
+        <i data-lucide="archive" class="w-3.5 h-3.5 text-tealbrand-400"></i>
+        <span class="hidden lg:inline" data-i18n="archiveClass">Selesai & Simpan</span>
+      </button>
+
+      <div class="h-5 w-px bg-slate-200 mx-0.5"></div>
+
+      <!-- Switch Bahasa ID / EN -->
+      <button id="btn-lang" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold tracking-wide transition">
+        ID
+      </button>
+    </div>
+  </header>
+
+  <!-- TOOLBAR UTAMA (Kiri atau Tengah-Kiri Melayang) -->
+  <aside id="main-toolbar" class="ui-chrome fixed left-3 top-1/2 -translate-y-1/2 z-30 glass-panel rounded-2xl p-1.5 flex flex-col gap-1 max-h-[82vh] overflow-y-auto custom-scroll">
+    <button data-tool="select" class="tool-btn active p-2.5 rounded-xl flex items-center justify-center relative group" title="Pilih & Geser Objek (V)">
+      <i data-lucide="mouse-pointer-2" class="w-5 h-5"></i>
+    </button>
+    <button data-tool="pan" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Geser Kanvas / Pan (H / Spasi)">
+      <i data-lucide="hand" class="w-5 h-5"></i>
+    </button>
+
+    <div class="h-px w-6 bg-slate-200 mx-auto my-0.5"></div>
+
+    <button data-tool="pen" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Pena / Kuas Bebas (P)">
+      <i data-lucide="pen-tool" class="w-5 h-5"></i>
+    </button>
+    <button data-tool="highlighter" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Stabilo / Highlighter">
+      <i data-lucide="highlighter" class="w-5 h-5"></i>
+    </button>
+    <button data-tool="eraser" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Penghapus Objek (E)">
+      <i data-lucide="eraser" class="w-5 h-5"></i>
+    </button>
+
+    <div class="h-px w-6 bg-slate-200 mx-auto my-0.5"></div>
+
+    <button data-tool="rect" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Persegi Panjang (R)">
+      <i data-lucide="square" class="w-5 h-5"></i>
+    </button>
+    <button data-tool="circle" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Lingkaran / Elips (O)">
+      <i data-lucide="circle" class="w-5 h-5"></i>
+    </button>
+    <button data-tool="arrow" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Panah Penunjuk (A)">
+      <i data-lucide="arrow-up-right" class="w-5 h-5"></i>
+    </button>
+    <button data-tool="line" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Garis Lurus (L)">
+      <i data-lucide="minus" class="w-5 h-5"></i>
+    </button>
+
+    <div class="h-px w-6 bg-slate-200 mx-auto my-0.5"></div>
+
+    <button data-tool="text" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Teks (T)">
+      <i data-lucide="type" class="w-5 h-5"></i>
+    </button>
+    <button data-tool="sticky" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Sticky Note (S)">
+      <i data-lucide="sticky-note" class="w-5 h-5"></i>
+    </button>
+    <button id="btn-insert-image" class="tool-btn p-2.5 rounded-xl flex items-center justify-center" title="Sisipkan Gambar (I)">
+      <i data-lucide="image-plus" class="w-5 h-5"></i>
+    </button>
+
+    <div class="h-px w-6 bg-slate-200 mx-auto my-0.5"></div>
+
+    <button data-tool="laser" class="tool-btn p-2.5 rounded-xl flex items-center justify-center text-rose-600" title="Pointer Laser (Z)">
+      <i data-lucide="sparkles" class="w-5 h-5"></i>
+    </button>
+  </aside>
+
+  <!-- PANEL PROPERTI KONTEKSTUAL (Warna, Ketebalan, Ukuran Teks, Warna Sticky) -->
+  <div id="style-panel" class="ui-chrome fixed top-16 left-1/2 -translate-x-1/2 z-20 glass-panel rounded-2xl px-3.5 py-2 flex items-center gap-3">
+    <!-- Pilihan Warna -->
+    <div id="color-picker-group" class="flex items-center gap-1.5">
+      <button data-color="#1e293b" class="color-swatch w-6 h-6 rounded-full bg-slate-800 ring-2 ring-offset-2 ring-tealbrand-500 transition"></button>
+      <button data-color="#0d9488" class="color-swatch w-6 h-6 rounded-full bg-tealbrand-600 transition"></button>
+      <button data-color="#ef4444" class="color-swatch w-6 h-6 rounded-full bg-red-500 transition"></button>
+      <button data-color="#2563eb" class="color-swatch w-6 h-6 rounded-full bg-blue-600 transition"></button>
+      <button data-color="#f59e0b" class="color-swatch w-6 h-6 rounded-full bg-amber-500 transition"></button>
+    </div>
+
+    <!-- Pilihan Warna Sticky Note (Muncul saat tool sticky aktif) -->
+    <div id="sticky-color-group" class="hidden flex items-center gap-1.5">
+      <button data-sticky="#fef08a" class="sticky-swatch w-6 h-6 rounded-lg bg-yellow-200 border border-yellow-400 ring-2 ring-offset-1 ring-tealbrand-500"></button>
+      <button data-sticky="#ccfbf1" class="sticky-swatch w-6 h-6 rounded-lg bg-teal-100 border border-teal-400"></button>
+      <button data-sticky="#fecdd3" class="sticky-swatch w-6 h-6 rounded-lg bg-rose-200 border border-rose-400"></button>
+      <button data-sticky="#e0e7ff" class="sticky-swatch w-6 h-6 rounded-lg bg-indigo-100 border border-indigo-400"></button>
+    </div>
+
+    <div class="h-5 w-px bg-slate-200"></div>
+
+    <!-- Ketebalan Goresan / Ukuran -->
+    <div class="flex items-center gap-1">
+      <button data-size="2" class="size-btn px-2 py-1 rounded-lg text-xs font-semibold bg-tealbrand-50 text-tealbrand-700">S</button>
+      <button data-size="4" class="size-btn px-2 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">M</button>
+      <button data-size="8" class="size-btn px-2 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">L</button>
+    </div>
+
+    <!-- Tombol Hapus Elemen Terpilih -->
+    <div id="selection-actions" class="hidden flex items-center gap-1 pl-2 border-l border-slate-200">
+      <button id="btn-delete-selected" class="p-1.5 rounded-lg text-red-600 hover:bg-red-50 transition" title="Hapus Objek Terpilih (Del)">
+        <i data-lucide="trash-2" class="w-4 h-4"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- BAR BAWAH: Undo/Redo, Zoom, Navigasi Slide Materi, & Bersihkan Kanvas -->
+  <footer id="bottom-controls" class="ui-chrome fixed bottom-3 left-3 right-3 z-30 flex items-center justify-between pointer-events-none">
+    <!-- Kiri Bawah: Undo, Redo, Bersihkan -->
+    <div class="glass-panel rounded-2xl p-1.5 flex items-center gap-1 pointer-events-auto">
+      <button id="btn-undo" class="p-2 rounded-xl text-slate-700 hover:bg-slate-100 disabled:opacity-40 transition" title="Undo (Ctrl+Z)">
+        <i data-lucide="undo-2" class="w-4 h-4"></i>
+      </button>
+      <button id="btn-redo" class="p-2 rounded-xl text-slate-700 hover:bg-slate-100 disabled:opacity-40 transition" title="Redo (Ctrl+Y)">
+        <i data-lucide="redo-2" class="w-4 h-4"></i>
+      </button>
+      <div class="h-4 w-px bg-slate-200 mx-0.5"></div>
+      <button id="btn-clear-board" class="p-2 rounded-xl text-slate-500 hover:text-red-600 hover:bg-red-50 transition" title="Bersihkan Seluruh Papan">
+        <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+      </button>
+    </div>
+
+    <!-- Tengah Bawah: Navigasi Slide Materi (Otomatis muncul jika ada PDF/PPT terbuka) -->
+    <div id="slide-navigator" class="hidden glass-panel rounded-2xl px-3 py-1.5 flex items-center gap-2 pointer-events-auto">
+      <button id="btn-prev-slide" class="p-1 rounded-lg hover:bg-slate-100 text-slate-700">
+        <i data-lucide="chevron-left" class="w-4 h-4"></i>
+      </button>
+      <span id="slide-indicator" class="text-xs font-semibold text-slate-700 min-w-[76px] text-center">Slide 1 / 1</span>
+      <button id="btn-next-slide" class="p-1 rounded-lg hover:bg-slate-100 text-slate-700">
+        <i data-lucide="chevron-right" class="w-4 h-4"></i>
+      </button>
+      <div class="h-4 w-px bg-slate-200"></div>
+      <button id="btn-arrange-slides" class="text-xs font-medium text-tealbrand-600 hover:underline px-1" title="Rapikan ulang susunan halaman">
+        <span data-i18n="rearrange">Rapikan</span>
+      </button>
+    </div>
+
+    <!-- Kanan Bawah: Kontrol Zoom & Satu Tombol Clean/Zen Mode -->
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <div class="glass-panel rounded-2xl p-1.5 flex items-center gap-1">
+        <button id="btn-zoom-out" class="p-1.5 rounded-xl text-slate-700 hover:bg-slate-100 transition" title="Perkecil (-)">
+          <i data-lucide="minus" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-zoom-reset" class="px-2 py-1 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 min-w-[52px] text-center" title="Reset Zoom 100%">
+          100%
+        </button>
+        <button id="btn-zoom-in" class="p-1.5 rounded-xl text-slate-700 hover:bg-slate-100 transition" title="Perbesar (+)">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-fit-screen" class="p-1.5 rounded-xl text-slate-600 hover:bg-slate-100 transition" title="Paskan ke Layar (Fit)">
+          <i data-lucide="maximize-2" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- SATU TOMBOL CLEAN / ZEN MODE (Selalu Terlihat & Elegan di Pojok Kanan Bawah) -->
+  <button id="btn-zen-toggle"
+    class="fixed bottom-3 right-3 z-50 glass-panel hover:bg-tealbrand-600 hover:text-white text-slate-700 px-3.5 py-2.5 rounded-2xl flex items-center gap-2 text-xs font-semibold shadow-lg transition-all"
+    title="Sembunyikan / Tampilkan Semua Toolbar (Tombol F)">
+    <i id="zen-icon" data-lucide="eye-off" class="w-4 h-4 text-tealbrand-600"></i>
+    <span id="zen-label" data-i18n="cleanMode">Mode Bersih</span>
+  </button>
+
+  <!-- MODAL 1: KOLABORASI REAL-TIME -->
+  <div id="modal-collab" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between mb-4">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-2xl bg-tealbrand-50 text-tealbrand-600 flex items-center justify-center">
+            <i data-lucide="radio" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="font-display font-bold text-slate-800 text-base" data-i18n="collabTitle">Kolaborasi Real-Time</h3>
+            <p class="text-xs text-slate-500" data-i18n="collabSubtitle">Sinkronisasi langsung antar pengajar & siswa</p>
+          </div>
+        </div>
+        <button class="close-modal p-2 rounded-xl text-slate-400 hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Status Sesi Kolaborasi -->
+      <div id="collab-inactive-view" class="space-y-4">
+        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
+          <p class="text-xs font-semibold text-slate-700" data-i18n="hostRoomTitle">1. Mulai Ruang Baru (Sebagai Pengajar)</p>
+          <button id="btn-create-room" class="w-full py-2.5 px-4 rounded-xl bg-tealbrand-600 hover:bg-tealbrand-700 text-white text-sm font-semibold shadow-sm transition flex items-center justify-center gap-2">
+            <i data-lucide="plus-circle" class="w-4 h-4"></i>
+            <span data-i18n="createRoomBtn">Buat Kode Ruang Kolaborasi</span>
+          </button>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
+          <p class="text-xs font-semibold text-slate-700" data-i18n="joinRoomTitle">2. Gabung ke Ruang yang Sudah Ada</p>
+          <div class="flex gap-2">
+            <input id="input-room-code" type="text" placeholder="Contoh: SLR-8492"
+              class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-tealbrand-500" />
+            <button id="btn-join-room" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-sm font-semibold transition">
+              <span data-i18n="joinBtn">Gabung</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tampilan saat Terhubung -->
+      <div id="collab-active-view" class="hidden space-y-4">
+        <div class="p-4 rounded-2xl bg-tealbrand-50 border border-tealbrand-200 text-center space-y-2">
+          <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-tealbrand-700 bg-white px-3 py-1 rounded-full shadow-xs">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+            <span id="collab-role-badge">Host Aktif</span>
+          </span>
+          <p class="text-xs text-slate-600 pt-1" data-i18n="shareCodeHint">Bagikan kode atau tautan ini kepada peserta:</p>
+          <div class="flex items-center justify-center gap-2">
+            <span id="display-room-code" class="font-mono text-xl font-bold text-slate-800 tracking-wider bg-white px-4 py-1.5 rounded-xl border border-tealbrand-200">SLR-0000</span>
+            <button id="btn-copy-room" class="p-2.5 rounded-xl bg-tealbrand-600 hover:bg-tealbrand-700 text-white transition" title="Salin Tautan Undangan">
+              <i data-lucide="copy" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <p id="collab-peers-count" class="text-xs text-tealbrand-700 font-medium pt-1">1 perangkat terhubung</p>
+        </div>
+
+        <button id="btn-leave-room" class="w-full py-2.5 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition">
+          <span data-i18n="leaveRoomBtn">Akhiri Sesi Kolaborasi</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: RIWAYAT PAPAN KELAS -->
+  <div id="modal-history" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 flex flex-col max-h-[85vh]">
+      <div class="flex items-center justify-between pb-4 border-b border-slate-100">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center">
+            <i data-lucide="folder-clock" class="w-5 h-5 text-tealbrand-600"></i>
+          </div>
+          <div>
+            <h3 class="font-display font-bold text-slate-800 text-base" data-i18n="historyTitle">Riwayat Papan Kelas</h3>
+            <p class="text-xs text-slate-500" data-i18n="historySubtitle">Buka kembali atau duplikasi materi ajar yang pernah disimpan</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-new-blank-board" class="px-3 py-2 rounded-xl bg-tealbrand-600 hover:bg-tealbrand-700 text-white text-xs font-semibold flex items-center gap-1.5 transition">
+            <i data-lucide="file-plus" class="w-4 h-4"></i>
+            <span data-i18n="newBoard">Papan Baru</span>
+          </button>
+          <button class="close-modal p-2 rounded-xl text-slate-400 hover:bg-slate-100">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+
+      <div id="history-list" class="py-4 overflow-y-auto custom-scroll space-y-2.5 flex-1">
+        <!-- Item riwayat diisi secara dinamis dari IndexedDB -->
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: PANDUAN CEPAT FILE PPT / PPTX -->
+  <div id="modal-ppt-guide" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-2xl bg-tealbrand-50 text-tealbrand-600 flex items-center justify-center">
+            <i data-lucide="presentation" class="w-5 h-5"></i>
+          </div>
+          <h3 class="font-display font-bold text-slate-800 text-base" data-i18n="pptGuideTitle">Membuka Materi PowerPoint (PPT/PPTX)</h3>
+        </div>
+        <button class="close-modal p-2 rounded-xl text-slate-400 hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="text-xs text-slate-600 space-y-3 leading-relaxed">
+        <div class="p-3.5 rounded-2xl bg-tealbrand-50/70 border border-tealbrand-100">
+          <p class="font-semibold text-tealbrand-800 mb-1" data-i18n="pptDirectTitle">Cara 1: Langsung Pilih File .PPTX</p>
+          <p data-i18n="pptDirectDesc">Klik tombol <b>Buka PDF / PPT</b> dan pilih file <code>.pptx</code> Anda. Sistem akan otomatis membaca setiap slide dan menyusunnya rapi berurutan di papan tulis.</p>
+        </div>
+        <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+          <p class="font-semibold text-slate-800 mb-1" data-i18n="pptProTipTitle">Cara 2: Hasil Desain 100% Presisi (Rekomendasi)</p>
+          <p data-i18n="pptProTipDesc">Jika slide PowerPoint memiliki font khusus, grafik rumit, atau rumus matematika, pilih <b>File &rarr; Save As &rarr; PDF</b> di PowerPoint lalu unggah PDF-nya ke sini agar tampilan identik tanpa bergeser.</p>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="btn-guide-upload-now" class="px-4 py-2 rounded-xl bg-tealbrand-600 hover:bg-tealbrand-700 text-white text-xs font-semibold transition">
+          <span data-i18n="chooseFileNow">Pilih File Sekarang</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL KONFIRMASI KUSTOM (Menggantikan alert/confirm bawaan browser) -->
+  <div id="modal-confirm" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+      <h4 id="confirm-title" class="font-display font-bold text-slate-800 text-base">Konfirmasi</h4>
+      <p id="confirm-message" class="text-xs text-slate-600 leading-relaxed">Apakah Anda yakin?</p>
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="confirm-cancel" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Batal</button>
+        <button id="confirm-ok" class="px-4 py-2 rounded-xl bg-tealbrand-600 hover:bg-tealbrand-700 text-white text-xs font-semibold">Ya, Lanjutkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION & LOADING OVERLAY -->
+  <div id="toast-container" class="fixed top-16 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <div id="loading-overlay" class="hidden fixed inset-0 z-50 bg-white/80 backdrop-blur-xs flex flex-col items-center justify-center gap-3">
+    <div class="w-10 h-10 border-4 border-tealbrand-200 border-t-tealbrand-600 rounded-full animate-spin"></div>
+    <p id="loading-text" class="text-sm font-semibold text-slate-700">Memproses dokumen materi...</p>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * SELARASBOARD — APLIKASI PAPAN TULIS DIGITAL INTERAKTIF
+     * Arsitektur: Single-File HTML5 Canvas + IndexedDB + PDF.js + JSZip + PeerJS
+     * ============================================================================
+     */
+
+    // --------------------------------------------------------------------------
+    // 1. KAMUS MULTIBAHASA (INDONESIA & INGGRIS)
+    // --------------------------------------------------------------------------
+    const I18N = {
+      id: {
+        saved: 'Tersimpan',
+        saving: 'Menyimpan...',
+        openMaterial: 'Buka PDF / PPT',
+        exportPdf: 'Ekspor PDF',
+        collab: 'Kolaborasi',
+        history: 'Riwayat',
+        archiveClass: 'Selesai & Simpan',
+        rearrange: 'Rapikan',
+        cleanMode: 'Mode Bersih',
+        showUi: 'Tampilkan Menu',
+        collabTitle: 'Kolaborasi Real-Time',
+        collabSubtitle: 'Sinkronisasi langsung antar pengajar & siswa',
+        hostRoomTitle: '1. Mulai Ruang Baru (Sebagai Pengajar)',
+        createRoomBtn: 'Buat Kode Ruang Kolaborasi',
+        joinRoomTitle: '2. Gabung ke Ruang yang Sudah Ada',
+        joinBtn: 'Gabung',
+        shareCodeHint: 'Bagikan kode atau tautan ini kepada peserta:',
+        leaveRoomBtn: 'Akhiri Sesi Kolaborasi',
+        historyTitle: 'Riwayat Papan Kelas',
+        historySubtitle: 'Buka kembali atau duplikasi materi ajar yang pernah disimpan',
+        newBoard: 'Papan Baru',
+        pptGuideTitle: 'Membuka Materi PowerPoint (PPT/PPTX)',
+        pptDirectTitle: 'Cara 1: Langsung Pilih File .PPTX',
+        pptDirectDesc: 'Klik tombol Buka PDF / PPT dan pilih file .pptx Anda. Sistem akan otomatis membaca setiap slide dan menyusunnya rapi berurutan di papan tulis.',
+        pptProTipTitle: 'Cara 2: Hasil Desain 100% Presisi (Rekomendasi)',
+        pptProTipDesc: 'Jika slide PowerPoint memiliki font khusus, grafik rumit, atau rumus matematika, pilih File → Save As → PDF di PowerPoint lalu unggah PDF-nya ke sini agar tampilan identik.',
+        chooseFileNow: 'Pilih File Sekarang',
+        emptyHistory: 'Belum ada riwayat kelas tersimpan. Klik "Selesai & Simpan" setelah mengajar untuk mengarsipkan papan.',
+        openBtn: 'Buka',
+        duplicateBtn: 'Duplikat',
+        deleteBtn: 'Hapus',
+        confirmClearTitle: 'Bersihkan Papan Tulis?',
+        confirmClearMsg: 'Semua coretan dan materi di papan aktif saat ini akan dihapus. Anda masih bisa menekan Undo jika berubah pikiran.',
+        confirmArchiveTitle: 'Selesaikan & Arsipkan Kelas?',
+        confirmArchiveMsg: 'Papan saat ini akan disimpan permanen ke daftar Riwayat Kelas, lalu papan baru yang bersih akan disiapkan untuk kelas berikutnya.',
+        toastSavedArchive: 'Kelas berhasil diarsipkan ke Riwayat!',
+        toastCopied: 'Tautan ruang kolaborasi disalin ke clipboard!',
+        toastDocLoaded: 'Materi berhasil dimuat dan disusun rapi di papan!',
+        toastPdfExported: 'Hasil papan tulis berhasil diekspor ke PDF!'
+      },
+      en: {
+        saved: 'Saved',
+        saving: 'Saving...',
+        openMaterial: 'Open PDF / PPT',
+        exportPdf: 'Export PDF',
+        collab: 'Collaborate',
+        history: 'History',
+        archiveClass: 'Finish & Save',
+        rearrange: 'Arrange',
+        cleanMode: 'Clean Mode',
+        showUi: 'Show Toolbar',
+        collabTitle: 'Real-Time Collaboration',
+        collabSubtitle: 'Live sync between teacher & students',
+        hostRoomTitle: '1. Start a New Room (As Presenter)',
+        createRoomBtn: 'Create Collaboration Room',
+        joinRoomTitle: '2. Join an Existing Room',
+        joinBtn: 'Join',
+        shareCodeHint: 'Share this room code or link with participants:',
+        leaveRoomBtn: 'End Collaboration Session',
+        historyTitle: 'Class Board History',
+        historySubtitle: 'Reopen or duplicate previously saved teaching boards',
+        newBoard: 'New Board',
+        pptGuideTitle: 'Opening PowerPoint Materials (PPT/PPTX)',
+        pptDirectTitle: 'Method 1: Select .PPTX File Directly',
+        pptDirectDesc: 'Click Open PDF / PPT and choose your .pptx file. The system will extract slides and arrange them neatly in sequence on the whiteboard.',
+        pptProTipTitle: 'Method 2: 100% Layout Fidelity (Recommended)',
+        pptProTipDesc: 'If your PowerPoint contains custom fonts, complex charts, or equations, choose File → Save As → PDF in PowerPoint and upload the PDF here.',
+        chooseFileNow: 'Choose File Now',
+        emptyHistory: 'No saved class history yet. Click "Finish & Save" after teaching to archive this board.',
+        openBtn: 'Open',
+        duplicateBtn: 'Duplicate',
+        deleteBtn: 'Delete',
+        confirmClearTitle: 'Clear Whiteboard?',
+        confirmClearMsg: 'All strokes and slides on the current board will be cleared. You can still press Undo if needed.',
+        confirmArchiveTitle: 'Finish & Archive Class?',
+        confirmArchiveMsg: 'The current board will be permanently archived to Class History, and a fresh blank board will be created.',
+        toastSavedArchive: 'Class archived to History!',
+        toastCopied: 'Collaboration invite link copied to clipboard!',
+        toastDocLoaded: 'Presentation loaded and arranged neatly on the board!',
+        toastPdfExported: 'Whiteboard exported to PDF successfully!'
+      }
+    };
+
+    let currentLang = 'id';
+
+    function t(key) {
+      return (I18N[currentLang] && I18N[currentLang][key]) || key;
+    }
+
+    function applyLanguage() {
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        el.textContent = t(key);
+      });
+      document.getElementById('btn-lang').textContent = currentLang.toUpperCase();
+      const isZen = document.body.classList.contains('zen-mode');
+      document.getElementById('zen-label').textContent = isZen ? t('showUi') : t('cleanMode');
+    }
+
+    // --------------------------------------------------------------------------
+    // 2. PENYIMPANAN OTOMATIS & RIWAYAT KELAS MENGGUNAKAN INDEXEDDB
+    // --------------------------------------------------------------------------
+    const DB_NAME = 'SelarasBoardDB';
+    const DB_VERSION = 1;
+    let dbInstance = null;
+
+    function initDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains('active_session')) {
+            db.createObjectStore('active_session', { keyPath: 'id' });
+          }
+          if (!db.objectStoreNames.contains('history_boards')) {
+            db.createObjectStore('history_boards', { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = (e) => {
+          dbInstance = e.target.result;
+          resolve(dbInstance);
+        };
+        req.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    async function dbPut(storeName, data) {
+      if (!dbInstance) await initDB();
+      return new Promise((resolve, reject) => {
+        const tx = dbInstance.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).put(data);
+        tx.oncomplete = () => resolve();
+        tx.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    async function dbGet(storeName, id) {
+      if (!dbInstance) await initDB();
+      return new Promise((resolve, reject) => {
+        const tx = dbInstance.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).get(id);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    async function dbGetAll(storeName) {
+      if (!dbInstance) await initDB();
+      return new Promise((resolve, reject) => {
+        const tx = dbInstance.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    async function dbDelete(storeName, id) {
+      if (!dbInstance) await initDB();
+      return new Promise((resolve, reject) => {
+        const tx = dbInstance.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = (e) => reject(e.target.error);
+      });
+    }
+
+    // --------------------------------------------------------------------------
+    // 3. STATE UTAMA PAPAN TULIS & MANAJEMEN OBJEK
+    // --------------------------------------------------------------------------
+    const canvas = document.getElementById('board-canvas');
+    const ctx = canvas.getContext('2d');
+
+    // Cache gambar (ImageBitmap / HTMLImageElement) agar render 60fps mulus
+    const imageCache = new Map();
+
+    const state = {
+      sessionId: 'board_' + Date.now(),
+      sessionTitle: 'Kelas Interaktif #1',
+      tool: 'select', // select | pan | pen | highlighter | eraser | rect | circle | arrow | line | text | sticky | laser
+      color: '#1e293b',
+      stickyColor: '#fef08a',
+      strokeSize: 2,
+      // Kamera Kanvas Tak Terbatas
+      camera: { x: 0, y: 0, zoom: 1 },
+      // Daftar Elemen Kanvas
+      elements: [],
+      // Stack Undo / Redo
+      undoStack: [],
+      redoStack: [],
+      // Seleksi & Interaksi
+      selectedId: null,
+      isDragging: false,
+      isPanning: false,
+      spacePressed: false,
+      dragStartScreen: { x: 0, y: 0 },
+      dragStartWorld: { x: 0, y: 0 },
+      activeElement: null,
+      resizeHandle: null, // 'nw' | 'ne' | 'sw' | 'se' | null
+      // Laser Pointer Trail (Lokal & Kolaborator)
+      laserPoints: [],
+      remoteLasers: new Map(),
+      // Slide Materi Terbuka (untuk navigasi cepat)
+      currentSlideIndex: 0
+    };
+
+    // Helper Konversi Koordinat Layar <-> Dunia Kanvas
+    function screenToWorld(sx, sy) {
+      return {
+        x: (sx - state.camera.x) / state.camera.zoom,
+        y: (sy - state.camera.y) / state.camera.zoom
+      };
+    }
+
+    function worldToScreen(wx, wy) {
+      return {
+        x: wx * state.camera.zoom + state.camera.x,
+        y: wy * state.camera.zoom + state.camera.y
+      };
+    }
+
+    // Simpan Snapshot ke Undo Stack & Trigger Auto-Save
+    let saveTimer = null;
+    function commitState(broadcast = true) {
+      const snapshot = JSON.stringify(state.elements);
+      if (state.undoStack.length === 0 || state.undoStack[state.undoStack.length - 1] !== snapshot) {
+        state.undoStack.push(snapshot);
+        if (state.undoStack.length > 40) state.undoStack.shift();
+        state.redoStack = [];
+      }
+      updateUndoRedoUI();
+      updateSlideNavigatorUI();
+      scheduleAutoSave();
+      if (broadcast) broadcastFullSync();
+    }
+
+    function scheduleAutoSave() {
+      const badge = document.getElementById('autosave-badge');
+      badge.querySelector('span').textContent = t('saving');
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(async () => {
+        try {
+          await dbPut('active_session', {
+            id: 'current',
+            sessionId: state.sessionId,
+            title: state.sessionTitle,
+            elements: state.elements,
+            camera: state.camera,
+            updatedAt: Date.now()
+          });
+          badge.querySelector('span').textContent = t('saved');
+        } catch (err) {
+          console.error('AutoSave error:', err);
+        }
+      }, 500);
+    }
+
+    function undo() {
+      if (state.undoStack.length <= 1) return;
+      const current = state.undoStack.pop();
+      state.redoStack.push(current);
+      const prev = state.undoStack[state.undoStack.length - 1];
+      state.elements = JSON.parse(prev);
+      state.selectedId = null;
+      updateUndoRedoUI();
+      updateSlideNavigatorUI();
+      scheduleAutoSave();
+      broadcastFullSync();
+      requestRender();
+    }
+
+    function redo() {
+      if (state.redoStack.length === 0) return;
+      const next = state.redoStack.pop();
+      state.undoStack.push(next);
+      state.elements = JSON.parse(next);
+      state.selectedId = null;
+      updateUndoRedoUI();
+      updateSlideNavigatorUI();
+      scheduleAutoSave();
+      broadcastFullSync();
+      requestRender();
+    }
+
+    function updateUndoRedoUI() {
+      document.getElementById('btn-undo').disabled = state.undoStack.length <= 1;
+      document.getElementById('btn-redo').disabled = state.redoStack.length === 0;
+    }
+
+    // --------------------------------------------------------------------------
+    // 4. RENDERING KANVAS 60FPS (DOT GRID, SLIDES, SHAPES, STROKES, LASER)
+    // --------------------------------------------------------------------------
+    let renderRequested = false;
+    function requestRender() {
+      if (!renderRequested) {
+        renderRequested = true;
+        requestAnimationFrame(render);
+      }
+    }
+
+    function resizeCanvas() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      requestRender();
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    function drawDotGrid() {
+      const spacing = 28 * state.camera.zoom;
+      if (spacing < 8) return; // Sembunyikan titik jika terlalu jauh di-zoom out
+
+      const offsetX = state.camera.x % spacing;
+      const offsetY = state.camera.y % spacing;
+      const dotRadius = Math.max(1, 1.3 * Math.min(state.camera.zoom, 1.5));
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      for (let x = offsetX; x < window.innerWidth; x += spacing) {
+        for (let y = offsetY; y < window.innerHeight; y += spacing) {
+          ctx.moveTo(x + dotRadius, y);
+          ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
+        }
+      }
+      ctx.fill();
+    }
+
+    function getCachedImage(src, onLoadCallback) {
+      if (imageCache.has(src)) {
+        return imageCache.get(src);
+      }
+      const img = new Image();
+      img.onload = () => {
+        imageCache.set(src, img);
+        if (onLoadCallback) onLoadCallback();
+        requestRender();
+      };
+      img.src = src;
+      imageCache.set(src, null);
+      return null;
+    }
+
+    function drawElement(el) {
+      ctx.save();
+
+      if (el.type === 'pen' || el.type === 'highlighter') {
+        if (!el.points || el.points.length < 2) { ctx.restore(); return; }
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = el.color;
+        ctx.lineWidth = el.type === 'highlighter' ? el.size * 5 : el.size;
+        ctx.globalAlpha = el.type === 'highlighter' ? 0.35 : 1;
+
+        ctx.beginPath();
+        ctx.moveTo(el.points[0].x, el.points[0].y);
+        for (let i = 1; i < el.points.length - 1; i++) {
+          const xc = (el.points[i].x + el.points[i + 1].x) / 2;
+          const yc = (el.points[i].y + el.points[i + 1].y) / 2;
+          ctx.quadraticCurveTo(el.points[i].x, el.points[i].y, xc, yc);
+        }
+        const last = el.points[el.points.length - 1];
+        ctx.lineTo(last.x, last.y);
+        ctx.stroke();
+      }
+
+      else if (el.type === 'rect') {
+        ctx.strokeStyle = el.color;
+        ctx.lineWidth = el.size;
+        ctx.fillStyle = el.fill || 'transparent';
+        ctx.beginPath();
+        ctx.roundRect(el.x, el.y, el.w, el.h, 8);
+        if (el.fill) ctx.fill();
+        ctx.stroke();
+      }
+
+      else if (el.type === 'circle') {
+        ctx.strokeStyle = el.color;
+        ctx.lineWidth = el.size;
+        ctx.beginPath();
+        ctx.ellipse(
+          el.x + el.w / 2,
+          el.y + el.h / 2,
+          Math.abs(el.w / 2),
+          Math.abs(el.h / 2),
+          0, 0, Math.PI * 2
+        );
+        ctx.stroke();
+      }
+
+      else if (el.type === 'line' || el.type === 'arrow') {
+        ctx.strokeStyle = el.color;
+        ctx.fillStyle = el.color;
+        ctx.lineWidth = el.size;
+        ctx.lineCap = 'round';
+        const x1 = el.x, y1 = el.y, x2 = el.x + el.w, y2 = el.y + el.h;
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        if (el.type === 'arrow') {
+          const angle = Math.atan2(y2 - y1, x2 - x1);
+          const headLen = Math.max(12, el.size * 3.5);
+          ctx.beginPath();
+          ctx.moveTo(x2, y2);
+          ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+          ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      else if (el.type === 'text') {
+        const fontSize = Math.max(16, el.size * 6 + 10);
+        ctx.font = `500 ${fontSize}px Inter, sans-serif`;
+        ctx.fillStyle = el.color;
+        ctx.textBaseline = 'top';
+        const lines = (el.text || '').split('\n');
+        lines.forEach((line, idx) => {
+          ctx.fillText(line, el.x, el.y + idx * (fontSize * 1.35));
+        });
+      }
+
+      else if (el.type === 'sticky') {
+        // Bayangan lembut
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.12)';
+        ctx.shadowBlur = 14;
+        ctx.shadowOffsetY = 6;
+        ctx.fillStyle = el.bgColor || '#fef08a';
+        ctx.beginPath();
+        ctx.roundRect(el.x, el.y, el.w, el.h, 14);
+        ctx.fill();
+
+        // Reset shadow untuk teks
+        ctx.shadowColor = 'transparent';
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.08)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Teks di dalam sticky note
+        ctx.fillStyle = '#1e293b';
+        ctx.font = '500 15px Inter, sans-serif';
+        ctx.textBaseline = 'top';
+        wrapCanvasText(ctx, el.text || 'Catatan...', el.x + 16, el.y + 16, el.w - 32, 22);
+      }
+
+      else if (el.type === 'image' || el.type === 'slide') {
+        // Bingkai elegan untuk slide materi / gambar
+        if (el.type === 'slide') {
+          ctx.shadowColor = 'rgba(15, 23, 42, 0.10)';
+          ctx.shadowBlur = 18;
+          ctx.shadowOffsetY = 6;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.roundRect(el.x, el.y, el.w, el.h, 10);
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
+
+          // Label Nomor Halaman / Slide di atas kartu slide
+          ctx.fillStyle = '#0f766e';
+          ctx.font = '600 12px Inter, sans-serif';
+          ctx.fillText(el.label || `Slide ${el.slideIndex + 1}`, el.x, el.y - 10);
+        }
+
+        const img = getCachedImage(el.src);
+        if (img) {
+          ctx.drawImage(img, el.x, el.y, el.w, el.h);
+        } else {
+          ctx.fillStyle = '#f1f5f9';
+          ctx.fillRect(el.x, el.y, el.w, el.h);
+        }
+
+        if (el.type === 'slide') {
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(el.x, el.y, el.w, el.h);
+        }
+      }
+
+      ctx.restore();
+    }
+
+    function wrapCanvasText(context, text, x, y, maxWidth, lineHeight) {
+      const paragraphs = text.split('\n');
+      let cursorY = y;
+      for (const para of paragraphs) {
+        const words = para.split(' ');
+        let line = '';
+        for (let n = 0; n < words.length; n++) {
+          const testLine = line + words[n] + ' ';
+          const metrics = context.measureText(testLine);
+          if (metrics.width > maxWidth && n > 0) {
+            context.fillText(line, x, cursorY);
+            line = words[n] + ' ';
+            cursorY += lineHeight;
+          } else {
+            line = testLine;
+          }
+        }
+        context.fillText(line, x, cursorY);
+        cursorY += lineHeight;
+      }
+    }
+
+    function getElementBounds(el) {
+      if (el.type === 'pen' || el.type === 'highlighter') {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        el.points.forEach(p => {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        });
+        return { x: minX - 6, y: minY - 6, w: (maxX - minX) + 12, h: (maxY - minY) + 12 };
+      }
+      if (el.type === 'text') {
+        const fontSize = Math.max(16, el.size * 6 + 10);
+        const lines = (el.text || 'Teks').split('\n');
+        const maxLen = Math.max(...lines.map(l => l.length), 3);
+        return { x: el.x - 4, y: el.y - 4, w: maxLen * (fontSize * 0.58) + 12, h: lines.length * fontSize * 1.35 + 8 };
+      }
+      const x = el.w < 0 ? el.x + el.w : el.x;
+      const y = el.h < 0 ? el.y + el.h : el.y;
+      return { x, y, w: Math.abs(el.w), h: Math.abs(el.h) };
+    }
+
+    function drawSelectionBox(el) {
+      const b = getElementBounds(el);
+      ctx.save();
+      ctx.strokeStyle = '#0d9488';
+      ctx.lineWidth = 2 / state.camera.zoom;
+      ctx.setLineDash([6 / state.camera.zoom, 4 / state.camera.zoom]);
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+      ctx.setLineDash([]);
+
+      // Titik handle pojok untuk resize (kecuali freehand pen)
+      if (el.type !== 'pen' && el.type !== 'highlighter') {
+        const hs = 8 / state.camera.zoom;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#0d9488';
+        ctx.lineWidth = 2 / state.camera.zoom;
+        const corners = [
+          [b.x, b.y],
+          [b.x + b.w, b.y],
+          [b.x, b.y + b.h],
+          [b.x + b.w, b.y + b.h]
+        ];
+        corners.forEach(([cx, cy]) => {
+          ctx.beginPath();
+          ctx.rect(cx - hs / 2, cy - hs / 2, hs, hs);
+          ctx.fill();
+          ctx.stroke();
+        });
+      }
+      ctx.restore();
+    }
+
+    function drawLaserTrails() {
+      const now = Date.now();
+      state.laserPoints = state.laserPoints.filter(p => now - p.time < 550);
+
+      const renderTrail = (pts, colorHex) => {
+        if (pts.length === 0) return;
+        ctx.save();
+        for (let i = 1; i < pts.length; i++) {
+          const age = (now - pts[i].time) / 550;
+          const alpha = Math.max(0, 1 - age);
+          ctx.strokeStyle = colorHex;
+          ctx.globalAlpha = alpha * 0.85;
+          ctx.lineWidth = (1 - age) * 7 + 2;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
+          ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+        }
+        const tip = pts[pts.length - 1];
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = colorHex;
+        ctx.shadowBlur = 16;
+        ctx.beginPath();
+        ctx.arc(tip.x, tip.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+
+      renderTrail(state.laserPoints, '#ef4444');
+      state.remoteLasers.forEach((pts, peerId) => {
+        const valid = pts.filter(p => now - p.time < 550);
+        state.remoteLasers.set(peerId, valid);
+        renderTrail(valid, '#0d9488');
+      });
+
+      if (state.laserPoints.length > 0 || Array.from(state.remoteLasers.values()).some(a => a.length > 0)) {
+        requestRender();
+      }
+    }
+
+    function render() {
+      renderRequested = false;
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+      // 1. Latar Putih Bersih & Dot Grid
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+      drawDotGrid();
+
+      // 2. Transformasi Kamera Dunia Kanvas
+      ctx.save();
+      ctx.translate(state.camera.x, state.camera.y);
+      ctx.scale(state.camera.zoom, state.camera.zoom);
+
+      // Gambar Slide Materi terlebih dahulu sebagai lapisan dasar, baru anotasi di atasnya
+      const slides = state.elements.filter(e => e.type === 'slide');
+      const others = state.elements.filter(e => e.type !== 'slide');
+
+      slides.forEach(drawElement);
+      others.forEach(drawElement);
+
+      if (state.activeElement) {
+        drawElement(state.activeElement);
+      }
+
+      if (state.selectedId) {
+        const sel = state.elements.find(e => e.id === state.selectedId);
+        if (sel) drawSelectionBox(sel);
+      }
+
+      drawLaserTrails();
+
+      ctx.restore();
+    }
+
+    // --------------------------------------------------------------------------
+    // 5. INTERAKSI POINTER (MOUSE & SENTUH / STYLUS) PADA KANVAS
+    // --------------------------------------------------------------------------
+    function hitTestElement(wx, wy) {
+      // Cek dari lapisan paling atas ke bawah (non-slide dulu, baru slide jika tidak terkunci)
+      const ordered = [
+        ...state.elements.filter(e => e.type !== 'slide').reverse(),
+        ...state.elements.filter(e => e.type === 'slide').reverse()
+      ];
+      for (const el of ordered) {
+        const b = getElementBounds(el);
+        if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h) {
+          return el;
+        }
+      }
+      return null;
+    }
+
+    function hitTestResizeHandle(el, wx, wy) {
+      if (!el || el.type === 'pen' || el.type === 'highlighter') return null;
+      const b = getElementBounds(el);
+      const tol = 12 / state.camera.zoom;
+      if (Math.abs(wx - b.x) < tol && Math.abs(wy - b.y) < tol) return 'nw';
+      if (Math.abs(wx - (b.x + b.w)) < tol && Math.abs(wy - b.y) < tol) return 'ne';
+      if (Math.abs(wx - b.x) < tol && Math.abs(wy - (b.y + b.h)) < tol) return 'sw';
+      if (Math.abs(wx - (b.x + b.w)) < tol && Math.abs(wy - (b.y + b.h)) < tol) return 'se';
+      return null;
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      const sx = e.clientX;
+      const sy = e.clientY;
+      const world = screenToWorld(sx, sy);
+
+      state.dragStartScreen = { x: sx, y: sy };
+      state.dragStartWorld = { x: world.x, y: world.y };
+
+      // Middle click, Spasi+Drag, atau Tool Pan
+      if (e.button === 1 || state.spacePressed || state.tool === 'pan') {
+        state.isPanning = true;
+        canvas.style.cursor = 'grabbing';
+        return;
+      }
+
+      if (state.tool === 'laser') {
+        state.isDragging = true;
+        const pt = { x: world.x, y: world.y, time: Date.now() };
+        state.laserPoints.push(pt);
+        broadcastLaser(pt);
+        requestRender();
+        return;
+      }
+
+      if (state.tool === 'eraser') {
+        state.isDragging = true;
+        eraseAt(world.x, world.y);
+        return;
+      }
+
+      if (state.tool === 'select') {
+        const currentSel = state.elements.find(el => el.id === state.selectedId);
+        const handle = hitTestResizeHandle(currentSel, world.x, world.y);
+        if (handle && currentSel) {
+          state.isDragging = true;
+          state.resizeHandle = handle;
+          return;
+        }
+
+        const hit = hitTestElement(world.x, world.y);
+        if (hit) {
+          state.selectedId = hit.id;
+          state.isDragging = true;
+          state.resizeHandle = null;
+          updateSelectionUI();
+        } else {
+          state.selectedId = null;
+          updateSelectionUI();
+          // Jika klik area kosong saat mode select, bisa menggeser kanvas dengan nyaman
+          state.isPanning = true;
+          canvas.style.cursor = 'grabbing';
+        }
+        requestRender();
+        return;
+      }
+
+      if (state.tool === 'text') {
+        openInlineTextEditor(sx, sy, world.x, world.y, null);
+        return;
+      }
+
+      if (state.tool === 'sticky') {
+        const newSticky = {
+          id: 'el_' + Date.now(),
+          type: 'sticky',
+          x: world.x - 100,
+          y: world.y - 80,
+          w: 200,
+          h: 170,
+          bgColor: state.stickyColor,
+          text: ''
+        };
+        state.elements.push(newSticky);
+        state.selectedId = newSticky.id;
+        commitState();
+        setTool('select');
+        openInlineTextEditor(sx - 90, sy - 70, newSticky.x, newSticky.y, newSticky);
+        requestRender();
+        return;
+      }
+
+      // Alat Gambar: Pen, Highlighter, Rect, Circle, Arrow, Line
+      state.isDragging = true;
+      const id = 'el_' + Date.now();
+      if (state.tool === 'pen' || state.tool === 'highlighter') {
+        state.activeElement = {
+          id,
+          type: state.tool,
+          color: state.color,
+          size: state.strokeSize,
+          points: [{ x: world.x, y: world.y }]
+        };
+      } else {
+        state.activeElement = {
+          id,
+          type: state.tool,
+          color: state.color,
+          size: state.strokeSize,
+          x: world.x,
+          y: world.y,
+          w: 0,
+          h: 0
+        };
+      }
+      requestRender();
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      const sx = e.clientX;
+      const sy = e.clientY;
+      const world = screenToWorld(sx, sy);
+
+      if (state.isPanning) {
+        state.camera.x += sx - state.dragStartScreen.x;
+        state.camera.y += sy - state.dragStartScreen.y;
+        state.dragStartScreen = { x: sx, y: sy };
+        requestRender();
+        return;
+      }
+
+      if (!state.isDragging) return;
+
+      if (state.tool === 'laser') {
+        const pt = { x: world.x, y: world.y, time: Date.now() };
+        state.laserPoints.push(pt);
+        broadcastLaser(pt);
+        requestRender();
+        return;
+      }
+
+      if (state.tool === 'eraser') {
+        eraseAt(world.x, world.y);
+        return;
+      }
+
+      if (state.tool === 'select' && state.selectedId) {
+        const sel = state.elements.find(el => el.id === state.selectedId);
+        if (!sel) return;
+        const dx = world.x - state.dragStartWorld.x;
+        const dy = world.y - state.dragStartWorld.y;
+        state.dragStartWorld = { x: world.x, y: world.y };
+
+        if (state.resizeHandle) {
+          if (state.resizeHandle.includes('e')) sel.w += dx;
+          if (state.resizeHandle.includes('s')) sel.h += dy;
+          if (state.resizeHandle.includes('w')) { sel.x += dx; sel.w -= dx; }
+          if (state.resizeHandle.includes('n')) { sel.y += dy; sel.h -= dy; }
+        } else {
+          if (sel.type === 'pen' || sel.type === 'highlighter') {
+            sel.points.forEach(p => { p.x += dx; p.y += dy; });
+          } else {
+            sel.x += dx;
+            sel.y += dy;
+          }
+        }
+        requestRender();
+        return;
+      }
+
+      if (state.activeElement) {
+        if (state.activeElement.type === 'pen' || state.activeElement.type === 'highlighter') {
+          state.activeElement.points.push({ x: world.x, y: world.y });
+        } else {
+          state.activeElement.w = world.x - state.activeElement.x;
+          state.activeElement.h = world.y - state.activeElement.y;
+        }
+        requestRender();
+      }
+    });
+
+    canvas.addEventListener('pointerup', () => {
+      if (state.isPanning) {
+        state.isPanning = false;
+        canvas.style.cursor = state.tool === 'pan' ? 'grab' : 'default';
+      }
+
+      if (state.isDragging) {
+        state.isDragging = false;
+        if (state.tool === 'select' && state.selectedId) {
+          commitState();
+        } else if (state.activeElement) {
+          const el = state.activeElement;
+          state.activeElement = null;
+          const validStroke = (el.points && el.points.length > 1);
+          const validShape = (!el.points && (Math.abs(el.w) > 4 || Math.abs(el.h) > 4));
+          if (validStroke || validShape) {
+            state.elements.push(el);
+            commitState();
+          }
+        }
+        requestRender();
+      }
+    });
+
+    // Double click untuk edit teks atau isi Sticky Note
+    canvas.addEventListener('dblclick', (e) => {
+      const world = screenToWorld(e.clientX, e.clientY);
+      const hit = hitTestElement(world.x, world.y);
+      if (hit && (hit.type === 'text' || hit.type === 'sticky')) {
+        const scr = worldToScreen(hit.x, hit.y);
+        openInlineTextEditor(scr.x, scr.y, hit.x, hit.y, hit);
+      }
+    });
+
+    function eraseAt(wx, wy) {
+      // Hapus coretan/bentuk/teks yang tersentuh penghapus (jangan hapus slide PDF kecuali dipilih & Delete)
+      const beforeLen = state.elements.length;
+      state.elements = state.elements.filter(el => {
+        if (el.type === 'slide') return true;
+        const b = getElementBounds(el);
+        const hit = wx >= b.x - 8 && wx <= b.x + b.w + 8 && wy >= b.y - 8 && wy <= b.y + b.h + 8;
+        return !hit;
+      });
+      if (state.elements.length !== beforeLen) {
+        commitState();
+        requestRender();
+      }
+    }
+
+    // Zoom dengan Scroll Mouse Wheel berpusat di kursor
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const zoomFactor = e.deltaY < 0 ? 1.09 : 0.91;
+      applyZoom(state.camera.zoom * zoomFactor, e.clientX, e.clientY);
+    }, { passive: false });
+
+    function applyZoom(newZoom, centerX = window.innerWidth / 2, centerY = window.innerHeight / 2) {
+      const clamped = Math.min(Math.max(newZoom, 0.15), 4.5);
+      const worldBefore = screenToWorld(centerX, centerY);
+      state.camera.zoom = clamped;
+      state.camera.x = centerX - worldBefore.x * clamped;
+      state.camera.y = centerY - worldBefore.y * clamped;
+      document.getElementById('btn-zoom-reset').textContent = Math.round(clamped * 100) + '%';
+      requestRender();
+    }
+
+    // --------------------------------------------------------------------------
+    // 6. INLINE EDITOR UNTUK TEKS & STICKY NOTE
+    // --------------------------------------------------------------------------
+    let editingTarget = null;
+    let editingWorldPos = { x: 0, y: 0 };
+
+    function openInlineTextEditor(sx, sy, wx, wy, existingEl) {
+      const wrap = document.getElementById('inline-editor-wrap');
+      const textarea = document.getElementById('inline-editor');
+      editingTarget = existingEl;
+      editingWorldPos = { x: wx, y: wy };
+
+      wrap.style.left = Math.min(Math.max(16, sx), window.innerWidth - 260) + 'px';
+      wrap.style.top = Math.min(Math.max(70, sy), window.innerHeight - 180) + 'px';
+      wrap.classList.remove('hidden');
+
+      if (existingEl && existingEl.type === 'sticky') {
+        textarea.style.backgroundColor = existingEl.bgColor || '#fef08a';
+        textarea.style.color = '#1e293b';
+        textarea.style.width = '220px';
+        textarea.style.height = '150px';
+        textarea.value = existingEl.text || '';
+      } else {
+        textarea.style.backgroundColor = '#ffffff';
+        textarea.style.color = existingEl ? existingEl.color : state.color;
+        textarea.style.width = '240px';
+        textarea.style.height = '90px';
+        textarea.value = existingEl ? existingEl.text : '';
+      }
+
+      setTimeout(() => textarea.focus(), 20);
+    }
+
+    function closeInlineTextEditor() {
+      const wrap = document.getElementById('inline-editor-wrap');
+      const textarea = document.getElementById('inline-editor');
+      if (wrap.classList.contains('hidden')) return;
+
+      const val = textarea.value.trim();
+      wrap.classList.add('hidden');
+
+      if (editingTarget) {
+        if (val) {
+          editingTarget.text = val;
+        } else if (editingTarget.type === 'text') {
+          state.elements = state.elements.filter(e => e.id !== editingTarget.id);
+        }
+        commitState();
+      } else if (val) {
+        state.elements.push({
+          id: 'el_' + Date.now(),
+          type: 'text',
+          x: editingWorldPos.x,
+          y: editingWorldPos.y,
+          color: state.color,
+          size: state.strokeSize,
+          text: val
+        });
+        commitState();
+        setTool('select');
+      }
+      editingTarget = null;
+      requestRender();
+    }
+
+    document.getElementById('inline-editor-done').addEventListener('click', closeInlineTextEditor);
+    document.getElementById('inline-editor').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        closeInlineTextEditor();
+      } else if (e.key === 'Escape') {
+        document.getElementById('inline-editor-wrap').classList.add('hidden');
+        editingTarget = null;
+      }
+    });
+
+    // --------------------------------------------------------------------------
+    // 7. BUKA FILE PDF & PPTX + SUSUN RAPI BERURUTAN DI KANVAS
+    // --------------------------------------------------------------------------
+    document.getElementById('btn-import-doc').addEventListener('click', () => {
+      document.getElementById('file-doc-input').click();
+    });
+
+    document.getElementById('btn-guide-upload-now').addEventListener('click', () => {
+      closeAllModals();
+      document.getElementById('file-doc-input').click();
+    });
+
+    document.getElementById('file-doc-input').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      e.target.value = '';
+
+      const ext = file.name.split('.').pop().toLowerCase();
+      showLoading(`Memuat "${file.name}"...`);
+
+      try {
+        if (ext === 'pdf') {
+          await importPdfFile(file);
+        } else if (ext === 'pptx' || ext === 'ppt') {
+          await importPptxFile(file);
+        }
+        arrangeSlidesNeatly();
+        showToast(t('toastDocLoaded'));
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal membaca file. Pastikan file PDF/PPTX tidak terenkripsi password.');
+      } finally {
+        hideLoading();
+      }
+    });
+
+    async function importPdfFile(file) {
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const existingSlideCount = state.elements.filter(e => e.type === 'slide').length;
+
+      for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+        document.getElementById('loading-text').textContent = `Merender halaman ${pageNum} dari ${pdf.numPages}...`;
+        const page = await pdf.getPage(pageNum);
+        const viewport = page.getViewport({ scale: 1.65 }); // Resolusi tajam & jernih untuk zoom
+
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = viewport.width;
+        offCanvas.height = viewport.height;
+        const offCtx = offCanvas.getContext('2d');
+
+        await page.render({ canvasContext: offCtx, viewport }).promise;
+        const dataUrl = offCanvas.toDataURL('image/jpeg', 0.88);
+
+        // Standarisasi lebar slide di papan menjadi 760px dengan proporsi asli
+        const targetW = 760;
+        const targetH = Math.round((viewport.height / viewport.width) * targetW);
+
+        state.elements.push({
+          id: 'slide_' + Date.now() + '_' + pageNum,
+          type: 'slide',
+          slideIndex: existingSlideCount + pageNum - 1,
+          label: `${file.name} — Hal. ${pageNum}/${pdf.numPages}`,
+          x: 0,
+          y: 0,
+          w: targetW,
+          h: targetH,
+          src: dataUrl
+        });
+      }
+    }
+
+    async function importPptxFile(file) {
+      // Membaca file .pptx langsung di browser dengan JSZip dan merender slide bersih 16:9
+      const zip = await JSZip.loadAsync(file);
+      const slideFiles = Object.keys(zip.files)
+        .filter(name => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+        .sort((a, b) => {
+          const numA = parseInt(a.match(/\d+/)[0], 10);
+          const numB = parseInt(b.match(/\d+/)[0], 10);
+          return numA - numB;
+        });
+
+      if (slideFiles.length === 0) {
+        throw new Error('Tidak ditemukan slide dalam file PPTX');
+      }
+
+      const existingSlideCount = state.elements.filter(e => e.type === 'slide').length;
+
+      for (let i = 0; i < slideFiles.length; i++) {
+        const xmlText = await zip.files[slideFiles[i]].async('text');
+        const parser = new DOMParser();
+        const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
+        const textNodes = Array.from(xmlDoc.getElementsByTagName('a:t'));
+        const paragraphs = [];
+        let currentPara = '';
+
+        // Kelompokkan teks berdasarkan paragraf <a:p>
+        const pNodes = Array.from(xmlDoc.getElementsByTagName('a:p'));
+        pNodes.forEach(p => {
+          const ts = Array.from(p.getElementsByTagName('a:t')).map(n => n.textContent).join('');
+          if (ts.trim()) paragraphs.push(ts.trim());
+        });
+
+        // Render slide visual 1280x720 ke gambar crisp
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = 1280;
+        offCanvas.height = 720;
+        const c = offCanvas.getContext('2d');
+
+        // Desain latar slide profesional
+        c.fillStyle = '#ffffff';
+        c.fillRect(0, 0, 1280, 720);
+        c.fillStyle = '#0d9488';
+        c.fillRect(0, 0, 1280, 12);
+
+        // Judul Slide (Paragraf pertama)
+        const title = paragraphs[0] || `Slide ${i + 1}`;
+        c.fillStyle = '#0f172a';
+        c.font = 'bold 40px Inter, sans-serif';
+        wrapCanvasText(c, title, 72, 64, 1136, 52);
+
+        // Garis pemisah tipis
+        c.fillStyle = '#e2e8f0';
+        c.fillRect(72, 165, 1136, 2);
+
+        // Isi Poin Slide
+        c.fillStyle = '#334155';
+        c.font = '26px Inter, sans-serif';
+        let bodyY = 205;
+        for (let pIdx = 1; pIdx < paragraphs.length && bodyY < 650; pIdx++) {
+          wrapCanvasText(c, '•  ' + paragraphs[pIdx], 72, bodyY, 1136, 38);
+          bodyY += 54;
+        }
+
+        const dataUrl = offCanvas.toDataURL('image/png');
+        state.elements.push({
+          id: 'slide_' + Date.now() + '_' + i,
+          type: 'slide',
+          slideIndex: existingSlideCount + i,
+          label: `${file.name} — Slide ${i + 1}/${slideFiles.length}`,
+          x: 0,
+          y: 0,
+          w: 760,
+          h: 428,
+          src: dataUrl
+        });
+      }
+    }
+
+    // Susun Semua Halaman Materi Secara Berurutan & Rapi (Vertikal Tengah dengan Jarak Seragam)
+    function arrangeSlidesNeatly() {
+      const slides = state.elements.filter(e => e.type === 'slide');
+      if (slides.length === 0) return;
+
+      const startX = 140;
+      let cursorY = 110;
+      const gapY = 56;
+
+      slides.forEach((s, idx) => {
+        s.slideIndex = idx;
+        s.x = startX;
+        s.y = cursorY;
+        cursorY += s.h + gapY;
+      });
+
+      commitState();
+      focusSlide(0);
+    }
+
+    function focusSlide(index) {
+      const slides = state.elements.filter(e => e.type === 'slide');
+      if (slides.length === 0) return;
+      const clamped = Math.max(0, Math.min(index, slides.length - 1));
+      state.currentSlideIndex = clamped;
+      const target = slides[clamped];
+
+      // Hitung zoom ideal agar slide pas dan nyaman dibaca di layar
+      const availableW = window.innerWidth - 160;
+      const availableH = window.innerHeight - 170;
+      const zoom = Math.min(availableW / target.w, availableH / target.h, 1.15);
+
+      state.camera.zoom = zoom;
+      state.camera.x = (window.innerWidth - target.w * zoom) / 2 - target.x * zoom;
+      state.camera.y = (window.innerHeight - target.h * zoom) / 2 - target.y * zoom + 14;
+
+      document.getElementById('btn-zoom-reset').textContent = Math.round(zoom * 100) + '%';
+      updateSlideNavigatorUI();
+      requestRender();
+    }
+
+    function updateSlideNavigatorUI() {
+      const slides = state.elements.filter(e => e.type === 'slide');
+      const nav = document.getElementById('slide-navigator');
+      if (slides.length === 0) {
+        nav.classList.add('hidden');
+        return;
+      }
+      nav.classList.remove('hidden');
+      if (state.currentSlideIndex >= slides.length) state.currentSlideIndex = slides.length - 1;
+      document.getElementById('slide-indicator').textContent = `Slide ${state.currentSlideIndex + 1} / ${slides.length}`;
+    }
+
+    document.getElementById('btn-prev-slide').addEventListener('click', () => focusSlide(state.currentSlideIndex - 1));
+    document.getElementById('btn-next-slide').addEventListener('click', () => focusSlide(state.currentSlideIndex + 1));
+    document.getElementById('btn-arrange-slides').addEventListener('click', arrangeSlidesNeatly);
+
+    // Sisipkan Gambar Biasa (PNG / JPG / SVG)
+    document.getElementById('btn-insert-image').addEventListener('click', () => {
+      document.getElementById('file-img-input').click();
+    });
+
+    document.getElementById('file-img-input').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      e.target.value = '';
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 420;
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          const w = Math.round(img.width * scale);
+          const h = Math.round(img.height * scale);
+          const center = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+
+          state.elements.push({
+            id: 'img_' + Date.now(),
+            type: 'image',
+            x: center.x - w / 2,
+            y: center.y - h / 2,
+            w,
+            h,
+            src: ev.target.result
+          });
+          commitState();
+          setTool('select');
+          requestRender();
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    // --------------------------------------------------------------------------
+    // 8. EKSPOR HASIL PAPAN TULIS KE DOKUMEN PDF (jsPDF)
+    // --------------------------------------------------------------------------
+    document.getElementById('btn-export-pdf').addEventListener('click', async () => {
+      if (state.elements.length === 0) {
+        showToast('Papan tulis masih kosong.');
+        return;
+      }
+      showLoading('Menyusun file PDF hasil pembelajaran...');
+
+      try {
+        const { jsPDF } = window.jspdf;
+        const slides = state.elements.filter(e => e.type === 'slide');
+
+        // Jika terdapat slide materi (PDF/PPT), ekspor setiap halaman slide beserta coretan di atasnya!
+        if (slides.length > 0) {
+          const first = slides[0];
+          const orientation = first.w >= first.h ? 'landscape' : 'portrait';
+          const doc = new jsPDF({ orientation, unit: 'px', format: [first.w, first.h] });
+
+          for (let i = 0; i < slides.length; i++) {
+            const s = slides[i];
+            if (i > 0) {
+              doc.addPage([s.w, s.h], s.w >= s.h ? 'landscape' : 'portrait');
+            }
+            const pageDataUrl = renderRegionToDataUrl(s.x, s.y, s.w, s.h, 1.5);
+            doc.addImage(pageDataUrl, 'JPEG', 0, 0, s.w, s.h);
+          }
+          doc.save(`${sanitizeFilename(state.sessionTitle)}.pdf`);
+        } else {
+          // Jika papan bebas tanpa slide, hitung bounding box seluruh isi papan
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          state.elements.forEach(el => {
+            const b = getElementBounds(el);
+            minX = Math.min(minX, b.x);
+            minY = Math.min(minY, b.y);
+            maxX = Math.max(maxX, b.x + b.w);
+            maxY = Math.max(maxY, b.y + b.h);
+          });
+          const pad = 48;
+          const w = Math.max(400, (maxX - minX) + pad * 2);
+          const h = Math.max(300, (maxY - minY) + pad * 2);
+          const doc = new jsPDF({
+            orientation: w >= h ? 'landscape' : 'portrait',
+            unit: 'px',
+            format: [w, h]
+          });
+          const dataUrl = renderRegionToDataUrl(minX - pad, minY - pad, w, h, 1.5);
+          doc.addImage(dataUrl, 'JPEG', 0, 0, w, h);
+          doc.save(`${sanitizeFilename(state.sessionTitle)}.pdf`);
+        }
+
+        showToast(t('toastPdfExported'));
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal mengekspor PDF.');
+      } finally {
+        hideLoading();
+      }
+    });
+
+    function renderRegionToDataUrl(rx, ry, rw, rh, scale = 1.5) {
+      const off = document.createElement('canvas');
+      off.width = rw * scale;
+      off.height = rh * scale;
+      const octx = off.getContext('2d');
+
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(0, 0, off.width, off.height);
+
+      octx.save();
+      octx.scale(scale, scale);
+      octx.translate(-rx, -ry);
+
+      // Simpan sementara ctx global untuk memakai fungsi drawElement
+      const origCtx = window._activeCtx;
+      const slides = state.elements.filter(e => e.type === 'slide');
+      const others = state.elements.filter(e => e.type !== 'slide');
+
+      // Render elemen pada offscreen context
+      [...slides, ...others].forEach(el => drawElementOnContext(octx, el));
+      octx.restore();
+
+      return off.toDataURL('image/jpeg', 0.92);
+    }
+
+    function drawElementOnContext(targetCtx, el) {
+      // Salin logika render elemen untuk ekspor PDF resolusi tinggi
+      targetCtx.save();
+      if (el.type === 'pen' || el.type === 'highlighter') {
+        if (!el.points || el.points.length < 2) { targetCtx.restore(); return; }
+        targetCtx.lineCap = 'round';
+        targetCtx.lineJoin = 'round';
+        targetCtx.strokeStyle = el.color;
+        targetCtx.lineWidth = el.type === 'highlighter' ? el.size * 5 : el.size;
+        targetCtx.globalAlpha = el.type === 'highlighter' ? 0.35 : 1;
+        targetCtx.beginPath();
+        targetCtx.moveTo(el.points[0].x, el.points[0].y);
+        for (let i = 1; i < el.points.length; i++) targetCtx.lineTo(el.points[i].x, el.points[i].y);
+        targetCtx.stroke();
+      } else if (el.type === 'rect') {
+        targetCtx.strokeStyle = el.color;
+        targetCtx.lineWidth = el.size;
+        targetCtx.beginPath();
+        targetCtx.roundRect(el.x, el.y, el.w, el.h, 8);
+        targetCtx.stroke();
+      } else if (el.type === 'circle') {
+        targetCtx.strokeStyle = el.color;
+        targetCtx.lineWidth = el.size;
+        targetCtx.beginPath();
+        targetCtx.ellipse(el.x + el.w / 2, el.y + el.h / 2, Math.abs(el.w / 2), Math.abs(el.h / 2), 0, 0, Math.PI * 2);
+        targetCtx.stroke();
+      } else if (el.type === 'line' || el.type === 'arrow') {
+        targetCtx.strokeStyle = el.color;
+        targetCtx.fillStyle = el.color;
+        targetCtx.lineWidth = el.size;
+        const x1 = el.x, y1 = el.y, x2 = el.x + el.w, y2 = el.y + el.h;
+        targetCtx.beginPath();
+        targetCtx.moveTo(x1, y1);
+        targetCtx.lineTo(x2, y2);
+        targetCtx.stroke();
+        if (el.type === 'arrow') {
+          const angle = Math.atan2(y2 - y1, x2 - x1);
+          const headLen = Math.max(12, el.size * 3.5);
+          targetCtx.beginPath();
+          targetCtx.moveTo(x2, y2);
+          targetCtx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+          targetCtx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+          targetCtx.closePath();
+          targetCtx.fill();
+        }
+      } else if (el.type === 'text') {
+        const fontSize = Math.max(16, el.size * 6 + 10);
+        targetCtx.font = `500 ${fontSize}px Inter, sans-serif`;
+        targetCtx.fillStyle = el.color;
+        targetCtx.textBaseline = 'top';
+        (el.text || '').split('\n').forEach((line, idx) => {
+          targetCtx.fillText(line, el.x, el.y + idx * (fontSize * 1.35));
+        });
+      } else if (el.type === 'sticky') {
+        targetCtx.fillStyle = el.bgColor || '#fef08a';
+        targetCtx.beginPath();
+        targetCtx.roundRect(el.x, el.y, el.w, el.h, 14);
+        targetCtx.fill();
+        targetCtx.fillStyle = '#1e293b';
+        targetCtx.font = '500 15px Inter, sans-serif';
+        targetCtx.textBaseline = 'top';
+        wrapCanvasText(targetCtx, el.text || '', el.x + 16, el.y + 16, el.w - 32, 22);
+      } else if (el.type === 'image' || el.type === 'slide') {
+        const img = getCachedImage(el.src);
+        if (img) targetCtx.drawImage(img, el.x, el.y, el.w, el.h);
+      }
+      targetCtx.restore();
+    }
+
+    function sanitizeFilename(name) {
+      return (name || 'SelarasBoard').replace(/[^a-z0-9_\-\s]/gi, '').trim().replace(/\s+/g, '_');
+    }
+
+    // --------------------------------------------------------------------------
+    // 9. KOLABORASI REAL-TIME SEDERHANA (KODE RUANG PEERJS + BROADCASTCHANNEL)
+    // --------------------------------------------------------------------------
+    let peer = null;
+    let connections = [];
+    let hostConnection = null;
+    let roomCode = null;
+    let isRoomHost = false;
+    let localChannel = null;
+
+    function generateRoomCode() {
+      const num = Math.floor(1000 + Math.random() * 9000);
+      return `SLR-${num}`;
+    }
+
+    function startHostRoom(customCode = null) {
+      leaveCollabRoom();
+      roomCode = customCode || generateRoomCode();
+      isRoomHost = true;
+
+      // 1. BroadcastChannel untuk sinkronisasi instan antar tab di browser yang sama
+      localChannel = new BroadcastChannel('selaras_room_' + roomCode);
+      localChannel.onmessage = (ev) => handleCollabMessage(ev.data, 'local_tab');
+
+      // 2. PeerJS WebRTC untuk kolaborasi lintas perangkat / internet tanpa backend
+      if (window.Peer) {
+        peer = new Peer('selarasboard-' + roomCode.toLowerCase());
+        peer.on('open', () => {
+          updateCollabUI(true);
+        });
+        peer.on('connection', (conn) => {
+          connections.push(conn);
+          conn.on('open', () => {
+            // Kirim seluruh isi papan terbaru ke peserta yang baru bergabung
+            conn.send({ type: 'FULL_SYNC', title: state.sessionTitle, elements: state.elements });
+            updateCollabUI(true);
+          });
+          conn.on('data', (data) => {
+            handleCollabMessage(data, conn.peer);
+            // Teruskan ke peserta lain
+            connections.forEach(c => { if (c !== conn && c.open) c.send(data); });
+          });
+          conn.on('close', () => {
+            connections = connections.filter(c => c !== conn);
+            updateCollabUI(true);
+          });
+        });
+        peer.on('error', (err) => {
+          console.warn('PeerJS info:', err.type);
+          updateCollabUI(true);
+        });
+      } else {
+        updateCollabUI(true);
+      }
+    }
+
+    function joinCollabRoom(codeInput) {
+      const cleanCode = codeInput.trim().toUpperCase();
+      if (!cleanCode) return;
+      leaveCollabRoom();
+      roomCode = cleanCode;
+      isRoomHost = false;
+
+      localChannel = new BroadcastChannel('selaras_room_' + roomCode);
+      localChannel.onmessage = (ev) => handleCollabMessage(ev.data, 'local_tab');
+      localChannel.postMessage({ type: 'REQUEST_SYNC' });
+
+      if (window.Peer) {
+        peer = new Peer();
+        peer.on('open', () => {
+          hostConnection = peer.connect('selarasboard-' + roomCode.toLowerCase());
+          hostConnection.on('open', () => {
+            updateCollabUI(true);
+            showToast(`Terhubung ke ruang ${roomCode}`);
+          });
+          hostConnection.on('data', (data) => handleCollabMessage(data, 'host'));
+          hostConnection.on('close', () => {
+            showToast('Koneksi ruang kolaborasi berakhir.');
+            leaveCollabRoom();
+          });
+        });
+      }
+      updateCollabUI(true);
+    }
+
+    function leaveCollabRoom() {
+      if (localChannel) { localChannel.close(); localChannel = null; }
+      if (hostConnection) { hostConnection.close(); hostConnection = null; }
+      connections.forEach(c => c.close());
+      connections = [];
+      if (peer) { peer.destroy(); peer = null; }
+      roomCode = null;
+      isRoomHost = false;
+      updateCollabUI(false);
+    }
+
+    function broadcastFullSync() {
+      if (!roomCode) return;
+      const payload = { type: 'FULL_SYNC', title: state.sessionTitle, elements: state.elements };
+      if (localChannel) localChannel.postMessage(payload);
+      if (isRoomHost) {
+        connections.forEach(c => { if (c.open) c.send(payload); });
+      } else if (hostConnection && hostConnection.open) {
+        hostConnection.send(payload);
+      }
+    }
+
+    function broadcastLaser(pt) {
+      if (!roomCode) return;
+      const payload = { type: 'LASER', pt };
+      if (localChannel) localChannel.postMessage(payload);
+      if (isRoomHost) {
+        connections.forEach(c => { if (c.open) c.send(payload); });
+      } else if (hostConnection && hostConnection.open) {
+        hostConnection.send(payload);
+      }
+    }
+
+    function handleCollabMessage(data, senderId) {
+      if (!data) return;
+      if (data.type === 'REQUEST_SYNC' && isRoomHost) {
+        broadcastFullSync();
+      } else if (data.type === 'FULL_SYNC') {
+        state.elements = data.elements || [];
+        if (data.title) {
+          state.sessionTitle = data.title;
+          document.getElementById('session-title-input').value = data.title;
+        }
+        updateSlideNavigatorUI();
+        scheduleAutoSave();
+        requestRender();
+      } else if (data.type === 'LASER') {
+        const list = state.remoteLasers.get(senderId) || [];
+        list.push({ x: data.pt.x, y: data.pt.y, time: Date.now() });
+        state.remoteLasers.set(senderId, list);
+        requestRender();
+      }
+    }
+
+    function updateCollabUI(active) {
+      const dot = document.getElementById('collab-dot');
+      const inactiveView = document.getElementById('collab-inactive-view');
+      const activeView = document.getElementById('collab-active-view');
+
+      if (active && roomCode) {
+        dot.classList.remove('bg-slate-300');
+        dot.classList.add('bg-emerald-500', 'animate-pulse');
+        inactiveView.classList.add('hidden');
+        activeView.classList.remove('hidden');
+        document.getElementById('display-room-code').textContent = roomCode;
+        document.getElementById('collab-role-badge').textContent = isRoomHost ? 'Host Pengajar Aktif' : 'Peserta Terhubung';
+        const count = isRoomHost ? connections.length + 1 : 2;
+        document.getElementById('collab-peers-count').textContent = `${count} perangkat terhubung`;
+      } else {
+        dot.classList.add('bg-slate-300');
+        dot.classList.remove('bg-emerald-500', 'animate-pulse');
+        inactiveView.classList.remove('hidden');
+        activeView.classList.add('hidden');
+      }
+    }
+
+    document.getElementById('btn-create-room').addEventListener('click', () => startHostRoom());
+    document.getElementById('btn-join-room').addEventListener('click', () => {
+      joinCollabRoom(document.getElementById('input-room-code').value);
+    });
+    document.getElementById('btn-leave-room').addEventListener('click', leaveCollabRoom);
+
+    document.getElementById('btn-copy-room').addEventListener('click', () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', roomCode);
+      const textToCopy = `Gabung ke papan tulis SelarasBoard!\nKode Ruang: ${roomCode}\nTautan: ${url.toString()}`;
+
+      // Gunakan fallback execCommand agar aman di semua lingkungan iframe/browser
+      const tempInput = document.createElement('textarea');
+      tempInput.value = textToCopy;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempInput);
+      showToast(t('toastCopied'));
+    });
+
+    // --------------------------------------------------------------------------
+    // 10. RIWAYAT PAPAN KELAS (ARSIP, BUKA KEMBALI, DUPLIKASI)
+    // --------------------------------------------------------------------------
+    async function archiveCurrentClass() {
+      const archiveItem = {
+        id: 'hist_' + Date.now(),
+        title: state.sessionTitle || 'Kelas Tanpa Judul',
+        elements: JSON.parse(JSON.stringify(state.elements)),
+        savedAt: Date.now(),
+        slideCount: state.elements.filter(e => e.type === 'slide').length,
+        itemCount: state.elements.length
+      };
+      await dbPut('history_boards', archiveItem);
+
+      // Siapkan papan baru yang bersih untuk kelas berikutnya
+      state.sessionId = 'board_' + Date.now();
+      state.sessionTitle = 'Kelas Baru #' + new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+      document.getElementById('session-title-input').value = state.sessionTitle;
+      state.elements = [];
+      state.undoStack = ['[]'];
+      state.redoStack = [];
+      state.selectedId = null;
+      state.camera = { x: 0, y: 0, zoom: 1 };
+      document.getElementById('btn-zoom-reset').textContent = '100%';
+      updateUndoRedoUI();
+      updateSlideNavigatorUI();
+      scheduleAutoSave();
+      requestRender();
+      showToast(t('toastSavedArchive'));
+    }
+
+    async function renderHistoryList() {
+      const listEl = document.getElementById('history-list');
+      const items = (await dbGetAll('history_boards')).sort((a, b) => b.savedAt - a.savedAt);
+
+      if (items.length === 0) {
+        listEl.innerHTML = `<div class="text-center py-10 text-xs text-slate-400">${t('emptyHistory')}</div>`;
+        return;
+      }
+
+      listEl.innerHTML = '';
+      items.forEach(item => {
+        const dateStr = new Date(item.savedAt).toLocaleString(currentLang === 'id' ? 'id-ID' : 'en-US', {
+          dateStyle: 'medium',
+          timeStyle: 'short'
+        });
+
+        const card = document.createElement('div');
+        card.className = 'p-3.5 rounded-2xl border border-slate-200 hover:border-tealbrand-400 bg-slate-50/60 flex flex-wrap items-center justify-between gap-3 transition';
+        card.innerHTML = `
+          <div class="space-y-1">
+            <h4 class="font-semibold text-sm text-slate-800">${escapeHtml(item.title)}</h4>
+            <div class="flex items-center gap-3 text-[11px] text-slate-500">
+              <span>${dateStr}</span>
+              <span>•</span>
+              <span>${item.slideCount} Slide</span>
+              <span>•</span>
+              <span>${item.itemCount} Objek</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button data-action="open" class="px-3 py-1.5 rounded-xl bg-tealbrand-600 hover:bg-tealbrand-700 text-white text-xs font-semibold transition">
+              ${t('openBtn')}
+            </button>
+            <button data-action="duplicate" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium transition">
+              ${t('duplicateBtn')}
+            </button>
+            <button data-action="delete" class="p-1.5 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 transition" title="${t('deleteBtn')}">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        `;
+
+        card.querySelector('[data-action="open"]').addEventListener('click', () => {
+          loadBoardFromHistory(item, false);
+          closeAllModals();
+        });
+        card.querySelector('[data-action="duplicate"]').addEventListener('click', () => {
+          loadBoardFromHistory(item, true);
+          closeAllModals();
+        });
+        card.querySelector('[data-action="delete"]').addEventListener('click', async () => {
+          await dbDelete('history_boards', item.id);
+          renderHistoryList();
+        });
+
+        listEl.appendChild(card);
+      });
+      lucide.createIcons();
+    }
+
+    function loadBoardFromHistory(item, asCopy) {
+      state.sessionId = asCopy ? 'board_' + Date.now() : item.id;
+      state.sessionTitle = asCopy ? `${item.title} (Salinan)` : item.title;
+      document.getElementById('session-title-input').value = state.sessionTitle;
+      state.elements = JSON.parse(JSON.stringify(item.elements || []));
+      state.undoStack = [JSON.stringify(state.elements)];
+      state.redoStack = [];
+      state.selectedId = null;
+      updateUndoRedoUI();
+      updateSlideNavigatorUI();
+      scheduleAutoSave();
+      broadcastFullSync();
+      if (state.elements.some(e => e.type === 'slide')) {
+        focusSlide(0);
+      } else {
+        requestRender();
+      }
+      showToast(`Memuat "${state.sessionTitle}"`);
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    // --------------------------------------------------------------------------
+    // 11. KONTROL TOOLBAR, CLEAN / ZEN MODE, SHORTCUT KEYBOARD, & MODAL
+    // --------------------------------------------------------------------------
+    function setTool(newTool) {
+      closeInlineTextEditor();
+      state.tool = newTool;
+      if (newTool !== 'select') {
+        state.selectedId = null;
+        updateSelectionUI();
+      }
+
+      document.querySelectorAll('#main-toolbar .tool-btn[data-tool]').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-tool') === newTool);
+      });
+
+      // Tampilkan pilihan warna sticky note saat tool sticky aktif
+      const isSticky = newTool === 'sticky';
+      document.getElementById('sticky-color-group').classList.toggle('hidden', !isSticky);
+      document.getElementById('color-picker-group').classList.toggle('hidden', isSticky);
+
+      if (newTool === 'pan') canvas.style.cursor = 'grab';
+      else if (newTool === 'select') canvas.style.cursor = 'default';
+      else canvas.style.cursor = 'crosshair';
+
+      requestRender();
+    }
+
+    function updateSelectionUI() {
+      document.getElementById('selection-actions').classList.toggle('hidden', !state.selectedId);
+    }
+
+    document.querySelectorAll('#main-toolbar .tool-btn[data-tool]').forEach(btn => {
+      btn.addEventListener('click', () => setTool(btn.getAttribute('data-tool')));
+    });
+
+    // Swatch Warna
+    document.querySelectorAll('.color-swatch').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.color = btn.getAttribute('data-color');
+        document.querySelectorAll('.color-swatch').forEach(b => b.classList.remove('ring-2', 'ring-offset-2', 'ring-tealbrand-500'));
+        btn.classList.add('ring-2', 'ring-offset-2', 'ring-tealbrand-500');
+
+        if (state.selectedId) {
+          const sel = state.elements.find(e => e.id === state.selectedId);
+          if (sel && sel.color) { sel.color = state.color; commitState(); requestRender(); }
+        }
+      });
+    });
+
+    // Swatch Sticky Note
+    document.querySelectorAll('.sticky-swatch').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.stickyColor = btn.getAttribute('data-sticky');
+        document.querySelectorAll('.sticky-swatch').forEach(b => b.classList.remove('ring-2', 'ring-offset-1', 'ring-tealbrand-500'));
+        btn.classList.add('ring-2', 'ring-offset-1', 'ring-tealbrand-500');
+      });
+    });
+
+    // Ketebalan / Ukuran
+    document.querySelectorAll('.size-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.strokeSize = parseInt(btn.getAttribute('data-size'), 10);
+        document.querySelectorAll('.size-btn').forEach(b => {
+          b.classList.remove('bg-tealbrand-50', 'text-tealbrand-700');
+          b.classList.add('text-slate-600');
+        });
+        btn.classList.add('bg-tealbrand-50', 'text-tealbrand-700');
+        btn.classList.remove('text-slate-600');
+      });
+    });
+
+    // Hapus Elemen Terpilih
+    document.getElementById('btn-delete-selected').addEventListener('click', () => {
+      if (!state.selectedId) return;
+      state.elements = state.elements.filter(e => e.id !== state.selectedId);
+      state.selectedId = null;
+      updateSelectionUI();
+      commitState();
+      requestRender();
+    });
+
+    // Tombol Zoom
+    document.getElementById('btn-zoom-in').addEventListener('click', () => applyZoom(state.camera.zoom * 1.2));
+    document.getElementById('btn-zoom-out').addEventListener('click', () => applyZoom(state.camera.zoom * 0.8));
+    document.getElementById('btn-zoom-reset').addEventListener('click', () => {
+      state.camera = { x: 0, y: 0, zoom: 1 };
+      document.getElementById('btn-zoom-reset').textContent = '100%';
+      requestRender();
+    });
+    document.getElementById('btn-fit-screen').addEventListener('click', () => {
+      if (state.elements.some(e => e.type === 'slide')) {
+        focusSlide(state.currentSlideIndex);
+      } else {
+        state.camera = { x: 0, y: 0, zoom: 1 };
+        document.getElementById('btn-zoom-reset').textContent = '100%';
+        requestRender();
+      }
+    });
+
+    // Undo / Redo / Clear
+    document.getElementById('btn-undo').addEventListener('click', undo);
+    document.getElementById('btn-redo').addEventListener('click', redo);
+    document.getElementById('btn-clear-board').addEventListener('click', () => {
+      openConfirmModal(t('confirmClearTitle'), t('confirmClearMsg'), () => {
+        state.elements = [];
+        state.selectedId = null;
+        updateSelectionUI();
+        commitState();
+        requestRender();
+      });
+    });
+
+    // Satu Tombol Clean / Zen Mode
+    function toggleZenMode() {
+      const isZen = document.body.classList.toggle('zen-mode');
+      const icon = document.getElementById('zen-icon');
+      const label = document.getElementById('zen-label');
+      icon.setAttribute('data-lucide', isZen ? 'eye' : 'eye-off');
+      label.textContent = isZen ? t('showUi') : t('cleanMode');
+      lucide.createIcons();
+    }
+    document.getElementById('btn-zen-toggle').addEventListener('click', toggleZenMode);
+
+    // Switch Bahasa ID / EN
+    document.getElementById('btn-lang').addEventListener('click', () => {
+      currentLang = currentLang === 'id' ? 'en' : 'id';
+      applyLanguage();
+    });
+
+    // Judul Sesi
+    document.getElementById('session-title-input').addEventListener('input', (e) => {
+      state.sessionTitle = e.target.value;
+      scheduleAutoSave();
+      broadcastFullSync();
+    });
+
+    // Modal Triggers
+    function closeAllModals() {
+      document.querySelectorAll('#modal-collab, #modal-history, #modal-ppt-guide, #modal-confirm').forEach(m => m.classList.add('hidden'));
+    }
+    document.querySelectorAll('.close-modal').forEach(btn => btn.addEventListener('click', closeAllModals));
+
+    document.getElementById('btn-collab').addEventListener('click', () => {
+      closeAllModals();
+      document.getElementById('modal-collab').classList.remove('hidden');
+    });
+
+    document.getElementById('btn-history').addEventListener('click', async () => {
+      closeAllModals();
+      await renderHistoryList();
+      document.getElementById('modal-history').classList.remove('hidden');
+    });
+
+    document.getElementById('btn-ppt-guide').addEventListener('click', () => {
+      closeAllModals();
+      document.getElementById('modal-ppt-guide').classList.remove('hidden');
+    });
+
+    document.getElementById('btn-finish-class').addEventListener('click', () => {
+      openConfirmModal(t('confirmArchiveTitle'), t('confirmArchiveMsg'), async () => {
+        await archiveCurrentClass();
+      });
+    });
+
+    document.getElementById('btn-new-blank-board').addEventListener('click', () => {
+      closeAllModals();
+      openConfirmModal(t('confirmArchiveTitle'), t('confirmArchiveMsg'), async () => {
+        await archiveCurrentClass();
+      });
+    });
+
+    function openConfirmModal(title, message, onConfirm) {
+      const modal = document.getElementById('modal-confirm');
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+      modal.classList.remove('hidden');
+
+      const okBtn = document.getElementById('confirm-ok');
+      const cancelBtn = document.getElementById('confirm-cancel');
+      const cleanup = () => {
+        modal.classList.add('hidden');
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+      };
+      okBtn.onclick = () => { cleanup(); onConfirm(); };
+      cancelBtn.onclick = cleanup;
+    }
+
+    function showToast(msg) {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      toast.className = 'glass-panel px-4 py-2.5 rounded-2xl text-xs font-semibold text-slate-800 border-l-4 border-tealbrand-600 shadow-lg transition-all';
+      toast.textContent = msg;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    function showLoading(text) {
+      document.getElementById('loading-text').textContent = text;
+      document.getElementById('loading-overlay').classList.remove('hidden');
+    }
+
+    function hideLoading() {
+      document.getElementById('loading-overlay').classList.add('hidden');
+    }
+
+    // Keyboard Shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo(); else undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+
+      if (e.code === 'Space') {
+        state.spacePressed = true;
+        canvas.style.cursor = 'grab';
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === 'v') setTool('select');
+      else if (key === 'h') setTool('pan');
+      else if (key === 'p') setTool('pen');
+      else if (key === 'e') setTool('eraser');
+      else if (key === 'r') setTool('rect');
+      else if (key === 'o') setTool('circle');
+      else if (key === 'a') setTool('arrow');
+      else if (key === 'l') setTool('line');
+      else if (key === 't') setTool('text');
+      else if (key === 's') setTool('sticky');
+      else if (key === 'z') setTool('laser');
+      else if (key === 'f') toggleZenMode();
+      else if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (state.selectedId) {
+          state.elements = state.elements.filter(el => el.id !== state.selectedId);
+          state.selectedId = null;
+          updateSelectionUI();
+          commitState();
+          requestRender();
+        }
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') {
+        state.spacePressed = false;
+        canvas.style.cursor = state.tool === 'pan' ? 'grab' : 'default';
+      }
+    });
+
+    // --------------------------------------------------------------------------
+    // 12. INISIALISASI SAAT HALAMAN DIMUAT
+    // --------------------------------------------------------------------------
+    window.addEventListener('load', async () => {
+      lucide.createIcons();
+      resizeCanvas();
+      applyLanguage();
+
+      try {
+        await initDB();
+        const saved = await dbGet('active_session', 'current');
+        if (saved) {
+          state.sessionId = saved.sessionId || state.sessionId;
+          state.sessionTitle = saved.title || state.sessionTitle;
+          document.getElementById('session-title-input').value = state.sessionTitle;
+          state.elements = saved.elements || [];
+          if (saved.camera) {
+            state.camera = saved.camera;
+            document.getElementById('btn-zoom-reset').textContent = Math.round(state.camera.zoom * 100) + '%';
+          }
+        }
+      } catch (err) {
+        console.warn('IndexedDB fallback:', err);
+      }
+
+      state.undoStack = [JSON.stringify(state.elements)];
+      updateUndoRedoUI();
+      updateSlideNavigatorUI();
+      requestRender();
+
+      // Cek apakah ada parameter ?room=SLR-XXXX di URL untuk otomatis gabung kolaborasi
+      const params = new URLSearchParams(window.location.search);
+      const roomParam = params.get('room');
+      if (roomParam) {
+        joinCollabRoom(roomParam);
+      }
+    });
+  </script>
+</body>
+</html>
